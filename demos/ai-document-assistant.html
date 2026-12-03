@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Document Assistant — Live Demo | Sai Bhanu Prasad Narra</title>
+<meta name="description" content="Live demo of the AI Document Assistant: a RAG chatbot that answers questions from your own documents. Runs entirely in the browser.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html">Sai Bhanu Prasad Narra</a>
+    <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+      <a href="../index.html#home">Home</a>
+      <a href="../index.html#projects">Projects</a>
+      <a href="../index.html#contact">Contact</a>
+    </nav>
+    <div class="header-actions">
+      <div class="theme-menu">
+        <button class="icon-btn" id="theme-btn" aria-haspopup="true" aria-expanded="false" title="Theme">
+          <span id="theme-icon" aria-hidden="true">&#9788;</span>
+          <span class="sr-only">Theme</span>
+        </button>
+        <div class="theme-dropdown" id="theme-dropdown" role="menu">
+          <button data-theme-choice="light" role="menuitem">Light</button>
+          <button data-theme-choice="dark" role="menuitem">Dark</button>
+          <button data-theme-choice="system" role="menuitem">System</button>
+        </div>
+      </div>
+      <button class="icon-btn nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">&#9776;</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="section demo-section">
+    <div class="container demo-wrap">
+      <p class="demo-back"><a href="../index.html#projects">&larr; Back to projects</a></p>
+      <h1 class="demo-title">AI Document Assistant</h1>
+      <p class="demo-sub">A RAG chatbot that answers questions from your own documents. Ask a question below — the demo runs the same pipeline as the Flask app (chunk &rarr; TF-IDF index &rarr; retrieve top 3 &rarr; answer from the retrieved passages), entirely in your browser.</p>
+
+      <div class="demo-grid">
+        <div class="card demo-panel">
+          <h2>Ask the documents</h2>
+          <p class="demo-note">Indexed now: <strong>how-rag-works.txt</strong> (<span id="chunk-count">…</span> chunks). Or upload your own <strong>.txt</strong> file to ask about that instead.</p>
+          <div class="demo-upload">
+            <label class="btn btn-outline" for="file-input">Upload a .txt file</label>
+            <input type="file" id="file-input" accept=".txt" hidden>
+            <span id="file-status" class="demo-file-status">No file uploaded — using the sample document.</span>
+            <button class="btn btn-outline" id="reset-btn" type="button" hidden>Back to sample document</button>
+          </div>
+          <div class="demo-chips" id="chips">
+            <button type="button" data-q="What is RAG?">What is RAG?</button>
+            <button type="button" data-q="How does chunking work?">How does chunking work?</button>
+            <button type="button" data-q="What is TF-IDF?">What is TF-IDF?</button>
+            <button type="button" data-q="What are the limits of RAG?">What are the limits of RAG?</button>
+          </div>
+          <form id="ask-form" class="demo-ask">
+            <input type="text" id="question" placeholder="Ask a question about the document…" autocomplete="off" required>
+            <button class="btn btn-dark" type="submit">Ask</button>
+          </form>
+          <div id="answer" class="demo-answer" aria-live="polite"></div>
+          <div id="sources" class="demo-sources"></div>
+        </div>
+
+        <aside class="card demo-panel demo-how">
+          <h2>How it works</h2>
+          <ol class="demo-steps">
+            <li><strong>Ingest</strong> — the document's text is extracted.</li>
+            <li><strong>Chunk</strong> — split into ~500-character chunks on sentence boundaries, with 100 characters of overlap.</li>
+            <li><strong>Index</strong> — every chunk becomes a TF-IDF vector (English stop words removed).</li>
+            <li><strong>Retrieve</strong> — your question is vectorised the same way; the top 3 chunks by cosine similarity are pulled out.</li>
+            <li><strong>Generate</strong> — the answer is built from those passages only. No Gemini key here, so this demo shows the <em>extractive</em> answer, exactly like the app's no-key fallback. The full Flask app also reads PDFs and, with a Gemini API key, generates answers with gemini-1.5-flash.</li>
+          </ol>
+          <p class="demo-note">Nothing is uploaded anywhere — the index lives in this page. The full app is <a href="https://github.com/saibhanuprasadn/ai-document-assistant" target="_blank" rel="noopener">on GitHub</a> (Flask, FAISS HNSW index, Gemini).</p>
+          <p class="demo-note">Pipeline stats: <span id="index-stats">…</span></p>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p class="footer-name">Sai Bhanu Prasad Narra</p>
+    <p class="footer-tag">Software Engineer | Full-Stack &amp; AI Developer</p>
+    <p class="footer-copy">&copy; <span id="year">2026</span> Sai Bhanu Prasad Narra. All rights reserved.</p>
+  </div>
+</footer>
+
+<script>
+/* AI Document Assistant demo — the app.py pipeline, ported to the browser.
+   Same chunking (500 chars, 100 overlap, sentence boundaries), same TF-IDF
+   (scikit-learn defaults: English stop words, smooth idf, L2-normalised
+   rows), same retrieval (top 3 by cosine similarity, score > 0), same
+   extractive answer when no Gemini key is configured. */
+(function () {
+  "use strict";
+
+  /* ---------- theme (same key as the portfolio) ---------- */
+  var root = document.documentElement;
+  var KEY = "portfolio-theme";
+  var themeBtn = document.getElementById("theme-btn");
+  var themeIcon = document.getElementById("theme-icon");
+  var dropdown = document.getElementById("theme-dropdown");
+  var media = window.matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme(choice) {
+    var effective = choice === "system" ? (media.matches ? "dark" : "light") : choice;
+    root.setAttribute("data-theme", effective);
+    themeIcon.innerHTML = effective === "dark" ? "&#9789;" : "&#9788;";
+    try { localStorage.setItem(KEY, choice); } catch (e) {}
+  }
+  var saved = "system";
+  try { saved = localStorage.getItem(KEY) || "system"; } catch (e) {}
+  applyTheme(saved);
+  themeBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = dropdown.classList.toggle("open");
+    themeBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  dropdown.querySelectorAll("button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      applyTheme(btn.getAttribute("data-theme-choice"));
+      dropdown.classList.remove("open");
+      themeBtn.setAttribute("aria-expanded", "false");
+    });
+  });
+  document.addEventListener("click", function () {
+    dropdown.classList.remove("open");
+    themeBtn.setAttribute("aria-expanded", "false");
+  });
+  media.addEventListener("change", function () {
+    var current = "system";
+    try { current = localStorage.getItem(KEY) || "system"; } catch (e) {}
+    if (current === "system") applyTheme("system");
+  });
+  var navToggle = document.getElementById("nav-toggle");
+  var nav = document.getElementById("site-nav");
+  navToggle.addEventListener("click", function () {
+    var open = nav.classList.toggle("open");
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.getElementById("year").textContent = new Date().getFullYear();
+
+  /* ---------- sample document (the app's bundled how-rag-works.txt) ---------- */
+  var SAMPLE_NAME = "how-rag-works.txt";
+  var SAMPLE_TEXT = [
+    "How Retrieval-Augmented Generation (RAG) Works",
+    "",
+    "Retrieval-Augmented Generation, usually shortened to RAG, is a way of building a chatbot that answers questions using your own documents instead of relying only on what a language model memorised during training. The idea is simple: when a user asks a question, the system first finds the most relevant passages from the documents, and then hands those passages to a language model so it can write an answer grounded in them.",
+    "",
+    "The first stage of RAG is ingestion. Documents are loaded into the system, and their text is extracted. A PDF might need a parser to pull the text out of its pages, while a plain text file can be read directly. Whatever the source, the goal of this stage is the same: turn every document into clean, searchable text.",
+    "",
+    "Next comes chunking. A whole document is too long to drop into a single search, so the text is split into smaller pieces called chunks. A common chunk size is around five hundred characters, and neighbouring chunks usually overlap a little so that a sentence which straddles a boundary is not lost. Each chunk remembers which document it came from, so answers can later cite their sources.",
+    "",
+    "The third stage is indexing. Every chunk is converted into a numerical vector, a list of numbers that captures which words it contains and how important they are. A classic way to do this is TF-IDF, short for term frequency-inverse document frequency. TF-IDF gives a high weight to words that appear often in one chunk but rarely across the whole collection, so distinctive words like \"retrieval\" matter more than common words like \"the\". All chunk vectors together form the search index.",
+    "",
+    "When a user asks a question, the retrieval stage begins. The question is turned into a vector in exactly the same way as the chunks, and the system measures how similar it is to every chunk, usually with cosine similarity. The three or so chunks with the highest similarity scores are pulled out as the retrieved context. This is the \"retrieval\" half of RAG, and it is what keeps the answers tied to the documents.",
+    "",
+    "Then comes generation. The retrieved chunks are placed into a prompt alongside the user's question, and a language model writes the final answer from that context. Because the model is told to use only the supplied passages, its answer is far less likely to invent facts. If the retrieved chunks do not contain the answer, a well-built system says so plainly instead of guessing.",
+    "",
+    "A RAG system has several practical advantages over a model used on its own. First, the knowledge can be updated simply by uploading new documents, with no retraining required. Second, every answer can point back to the exact chunk it came from, which makes it easy to check whether the answer is correct. Third, private documents stay private, because the retrieval index is built locally and only the retrieved passages are ever sent to a model.",
+    "",
+    "There are also limits worth knowing. Retrieval is only as good as the chunking and the ranking: if the question uses words that never appear in the documents, the right chunk can be missed. Very long documents need careful chunk sizes, and a system that returns irrelevant passages will produce a confident-sounding wrong answer. Good RAG design therefore means tuning chunk size and overlap, testing with real questions, and always showing the sources next to the answer."
+  ].join("\n");
+
+  /* ---------- chunking: exact port of app.py chunk_text ---------- */
+  var CHUNK_SIZE = 500, CHUNK_OVERLAP = 100;
+  function chunkText(text, size, overlap) {
+    size = size || CHUNK_SIZE; overlap = overlap || CHUNK_OVERLAP;
+    text = text.replace(/\s+/g, " ").trim();
+    if (!text) return [];
+    var sentences = text.split(/(?<=[.!?])\s+/);
+    var out = [], current = "";
+    sentences.forEach(function (sentence) {
+      if (current.length + sentence.length + 1 <= size) {
+        current = (current + " " + sentence).trim();
+      } else {
+        if (current) out.push(current);
+        if (current) {
+          var tail = current.slice(-overlap);
+          var sp = tail.indexOf(" ");
+          if (sp !== -1) tail = tail.slice(sp + 1);
+          current = (tail + " " + sentence).trim();
+        } else {
+          current = sentence;
+        }
+      }
+    });
+    if (current) out.push(current);
+    return out;
+  }
+
+  /* ---------- TF-IDF: scikit-learn TfidfVectorizer(stop_words="english") ---------- */
+  var STOP_WORDS = new Set(("a about above across after afterwards again against all almost alone along already also although always am among amongst amoungst amount an and another any anyhow anyone anything anyway anywhere are around as at back be became because become becomes becoming been before beforehand behind being below beside besides between beyond bill both bottom but by call can cannot cant co con could couldnt cry de describe detail do done down due during each eg eight either eleven else elsewhere empty enough etc even ever every everyone everything everywhere except few fifteen fify fill find fire first five for former formerly forty found four from front full further get give go had has hasnt have he hence her here hereafter hereby herein hereupon hers herself him himself his how however hundred i ie if in inc indeed interest into it its itself keep last latter latterly least less ltd made many may me meanwhile might mill mine more moreover most mostly move much must my myself name namely neither never nevertheless next nine no nobody none noone nor not nothing now nowhere of off often on once one only onto or other others otherwise our ours ourselves out over own part per perhaps please put rather re same see seem seemed seeming seems serious several she should show side since sincere six sixty so some somehow someone something sometime sometimes somewhere still such system take ten than that the their theirs them themselves then thence there thereafter thereby therefore therein thereupon these they thick thin third this those though three through throughout thru thus to together too top toward towards twelve twenty two un under until up upon us very via was we well were what whatever when whence whenever where whereafter whereas whereby wherein whereupon wherever whether which while whither who whoever whole whom whose why will with within without would yet you your yours yourself yourselves").split(" "));
+  function tokenize(text) {
+    var words = text.toLowerCase().match(/\b\w\w+\b/g) || [];
+    return words.filter(function (w) { return !STOP_WORDS.has(w); });
+  }
+
+  var chunks = [];       // {text, doc}
+  var vocab = [];        // term -> index
+  var vocabIndex = {};
+  var idf = {};          // term -> idf
+  var docVectors = [];   // L2-normalised sparse vectors: [{idx: value}]
+
+  function rebuildIndex() {
+    vocab = []; vocabIndex = {}; idf = {}; docVectors = [];
+    var n = chunks.length;
+    if (!n) return;
+    var df = {};
+    var tokenized = chunks.map(function (c) { return tokenize(c.text); });
+    tokenized.forEach(function (tokens) {
+      var seen = {};
+      tokens.forEach(function (t) {
+        if (!seen[t]) { seen[t] = true; df[t] = (df[t] || 0) + 1; }
+        if (!(t in vocabIndex)) { vocabIndex[t] = vocab.length; vocab.push(t); }
+      });
+    });
+    vocab.forEach(function (t) {
+      idf[t] = Math.log((1 + n) / (1 + (df[t] || 0))) + 1;
+    });
+    docVectors = tokenized.map(function (tokens) {
+      var tf = {};
+      tokens.forEach(function (t) { tf[t] = (tf[t] || 0) + 1; });
+      var vec = {}, norm = 0;
+      Object.keys(tf).forEach(function (t) {
+        var v = tf[t] * idf[t];
+        vec[vocabIndex[t]] = v;
+        norm += v * v;
+      });
+      norm = Math.sqrt(norm) || 1;
+      Object.keys(vec).forEach(function (k) { vec[k] /= norm; });
+      return vec;
+    });
+  }
+
+  function retrieve(question, topK) {
+    topK = topK || 3;
+    if (!chunks.length) return [];
+    var qTokens = tokenize(question);
+    var tf = {};
+    qTokens.forEach(function (t) { if (t in vocabIndex) tf[t] = (tf[t] || 0) + 1; });
+    var qVec = {}, norm = 0;
+    Object.keys(tf).forEach(function (t) {
+      var v = tf[t] * idf[t];
+      qVec[vocabIndex[t]] = v;
+      norm += v * v;
+    });
+    norm = Math.sqrt(norm);
+    if (!norm) return [];
+    Object.keys(qVec).forEach(function (k) { qVec[k] /= norm; });
+    var scored = docVectors.map(function (vec, i) {
+      var s = 0;
+      Object.keys(qVec).forEach(function (k) { if (vec[k]) s += qVec[k] * vec[k]; });
+      return { i: i, score: s };
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.filter(function (r) { return r.score > 0; }).slice(0, topK).map(function (r) {
+      return { text: chunks[r.i].text, doc: chunks[r.i].doc, score: Math.round(r.score * 10000) / 10000 };
+    });
+  }
+
+  /* ---------- index state ---------- */
+  var currentDoc = SAMPLE_NAME;
+  function indexDocument(name, text) {
+    currentDoc = name;
+    var texts = chunkText(text);
+    chunks = texts.map(function (t) { return { text: t, doc: name }; });
+    rebuildIndex();
+    document.getElementById("chunk-count").textContent = chunks.length;
+    document.getElementById("index-stats").textContent =
+      chunks.length + " chunks from " + name + " · " + vocab.length + " indexed terms · top 3 retrieved per question";
+  }
+  indexDocument(SAMPLE_NAME, SAMPLE_TEXT);
+
+  /* ---------- UI ---------- */
+  var answerEl = document.getElementById("answer");
+  var sourcesEl = document.getElementById("sources");
+  var form = document.getElementById("ask-form");
+  var input = document.getElementById("question");
+  var fileInput = document.getElementById("file-input");
+  var fileStatus = document.getElementById("file-status");
+  var resetBtn = document.getElementById("reset-btn");
+
+  function esc(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function ask(question) {
+    if (!chunks.length) {
+      answerEl.innerHTML = "<p>No documents indexed yet. Upload a .txt file first.</p>";
+      sourcesEl.innerHTML = "";
+      return;
+    }
+    var retrieved = retrieve(question, 3);
+    if (!retrieved.length) {
+      answerEl.innerHTML = "<p><strong>I could not find anything in your documents that matches this question.</strong></p>" +
+        "<p class=\"demo-note\">Try a question using words from the document — for example, about chunking, TF-IDF or retrieval.</p>";
+      sourcesEl.innerHTML = "";
+      return;
+    }
+    var context = retrieved.map(function (r) {
+      return "[Source: " + r.doc + "] " + r.text;
+    }).join("\n\n");
+    answerEl.innerHTML = "<p class=\"demo-mode\">Extractive answer (no Gemini API key configured) — the most relevant passages from your documents:</p><p>" +
+      esc(context).replace(/\n\n/g, "</p><p>") + "</p>";
+    sourcesEl.innerHTML = "<h3>Retrieved sources (top 3 by cosine similarity)</h3>" +
+      retrieved.map(function (r, idx) {
+        return "<article class=\"source-card\"><div class=\"source-head\"><span>Chunk " + (idx + 1) + "</span><span>score " + r.score.toFixed(4) + "</span></div><p>" + esc(r.text) + "</p><p class=\"source-doc\">Source: " + esc(r.doc) + "</p></article>";
+      }).join("");
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = input.value.trim();
+    if (q) ask(q);
+  });
+  document.getElementById("chips").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-q]");
+    if (!btn) return;
+    input.value = btn.getAttribute("data-q");
+    ask(input.value);
+  });
+  fileInput.addEventListener("change", function () {
+    var file = fileInput.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var text = String(reader.result || "");
+      if (!text.trim()) {
+        fileStatus.textContent = "That file had no readable text.";
+        return;
+      }
+      indexDocument(file.name, text);
+      fileStatus.textContent = "Indexed " + file.name + " (" + chunks.length + " chunks).";
+      resetBtn.hidden = false;
+      answerEl.innerHTML = "";
+      sourcesEl.innerHTML = "";
+    };
+    reader.readAsText(file);
+  });
+  resetBtn.addEventListener("click", function () {
+    indexDocument(SAMPLE_NAME, SAMPLE_TEXT);
+    fileInput.value = "";
+    fileStatus.textContent = "No file uploaded — using the sample document.";
+    resetBtn.hidden = true;
+    answerEl.innerHTML = "";
+    sourcesEl.innerHTML = "";
+  });
+
+  /* Test handle: lets the demo's pipeline be verified outside the browser. */
+  window.__ragDemo = {
+    chunkText: chunkText, retrieve: retrieve, indexDocument: indexDocument,
+    getChunks: function () { return chunks; },
+    getVocabSize: function () { return vocab.length; }
+  };
+})();
+</script>
+</body>
+</html>

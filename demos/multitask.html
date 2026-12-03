@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multitask — Team Task Manager — Live Demo | Sai Bhanu Prasad Narra</title>
+<meta name="description" content="Live demo of Multitask, a team task manager with a MySQL schema, a Power BI-style dashboard and AI priority suggestions. Runs entirely in the browser.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="../index.html">Sai Bhanu Prasad Narra</a>
+    <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+      <a href="../index.html#home">Home</a>
+      <a href="../index.html#projects">Projects</a>
+      <a href="../index.html#contact">Contact</a>
+    </nav>
+    <div class="header-actions">
+      <div class="theme-menu">
+        <button class="icon-btn" id="theme-btn" aria-haspopup="true" aria-expanded="false" title="Theme">
+          <span id="theme-icon" aria-hidden="true">&#9788;</span>
+          <span class="sr-only">Theme</span>
+        </button>
+        <div class="theme-dropdown" id="theme-dropdown" role="menu">
+          <button data-theme-choice="light" role="menuitem">Light</button>
+          <button data-theme-choice="dark" role="menuitem">Dark</button>
+          <button data-theme-choice="system" role="menuitem">System</button>
+        </div>
+      </div>
+      <button class="icon-btn nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">&#9776;</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="section demo-section">
+    <div class="container demo-wrap">
+      <p class="demo-back"><a href="../index.html#projects">&larr; Back to projects</a></p>
+      <h1 class="demo-title">Multitask — Team Task Manager</h1>
+      <p class="demo-sub">Team task management with a MySQL database, a dashboard for overdue work and workload, and AI priority suggestions. This demo runs the project's own seed data — 12 tasks across 2 projects — in your browser. Add a task or mark one done and the dashboard updates live.</p>
+
+      <div class="demo-stats" id="stats"></div>
+
+      <div class="demo-grid demo-grid-tasks">
+        <div class="card demo-panel">
+          <div class="demo-panel-head">
+            <h2>Tasks</h2>
+            <button class="btn btn-dark" id="suggest-btn" type="button">Suggest priorities</button>
+          </div>
+          <p class="demo-note" id="suggest-note">AI priority suggestions use the project's rule-based scorer — the same fallback rules as <code>ai/prioritize.py</code> (overdue &rarr; High, due within 2 days &rarr; High, within 7 days &rarr; Medium, otherwise Low; + a note when the assignee already has 4+ open tasks). Gemini suggestions need an API key.</p>
+          <div class="demo-filters">
+            <label>Project
+              <select id="filter-project">
+                <option value="">All projects</option>
+                <option value="Website Redesign">Website Redesign</option>
+                <option value="Mobile App Launch">Mobile App Launch</option>
+              </select>
+            </label>
+            <label>Status
+              <select id="filter-status">
+                <option value="">All statuses</option>
+                <option>To Do</option>
+                <option>In Progress</option>
+                <option>In Review</option>
+                <option>Done</option>
+              </select>
+            </label>
+            <label><input type="checkbox" id="filter-overdue"> Overdue only</label>
+          </div>
+          <div class="task-list" id="task-list"></div>
+
+          <h3 class="demo-add-title">Add a task</h3>
+          <form id="add-form" class="demo-add">
+            <input type="text" id="new-title" placeholder="Task title" required maxlength="80">
+            <select id="new-project">
+              <option>Website Redesign</option>
+              <option>Mobile App Launch</option>
+            </select>
+            <select id="new-assignee">
+              <option>Ananya Sharma</option>
+              <option>Rahul Verma</option>
+              <option>Priya Nair</option>
+              <option>Arjun Mehta</option>
+            </select>
+            <input type="date" id="new-due" required>
+            <select id="new-priority">
+              <option>High</option>
+              <option selected>Medium</option>
+              <option>Low</option>
+            </select>
+            <button class="btn btn-dark" type="submit">Add task</button>
+          </form>
+        </div>
+
+        <aside class="card demo-panel demo-how">
+          <h2>Workload</h2>
+          <div id="workload"></div>
+          <h2>How it works</h2>
+          <ol class="demo-steps">
+            <li><strong>Schema</strong> — MySQL tables for users, projects, tasks and status history (<code>sql/schema.sql</code>).</li>
+            <li><strong>Seed data</strong> — 12 tasks with due dates relative to today, so the overdue tasks stay overdue (<code>sql/seed_data.sql</code>).</li>
+            <li><strong>Dashboard</strong> — the same numbers the Power BI dashboard shows: completion rate, overdue tasks, workload per person.</li>
+            <li><strong>AI priorities</strong> — <code>ai/prioritize.py</code> asks Gemini for a priority and a one-line reason per open task, and falls back to the rule-based scorer when no API key is set. This demo runs that scorer.</li>
+          </ol>
+          <p class="demo-note">Demo data lives in your browser only — refresh the page to reset to the seed data. The full project, SQL and docs are <a href="https://github.com/saibhanuprasadn/multitask-team-task-manager" target="_blank" rel="noopener">on GitHub</a>.</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p class="footer-name">Sai Bhanu Prasad Narra</p>
+    <p class="footer-tag">Software Engineer | Full-Stack &amp; AI Developer</p>
+    <p class="footer-copy">&copy; <span id="year">2026</span> Sai Bhanu Prasad Narra. All rights reserved.</p>
+  </div>
+</footer>
+
+<script>
+/* Multitask demo — the project's seed data (sql/seed_data.sql) and the
+   rule-based priority scorer from ai/prioritize.py, running in the browser. */
+(function () {
+  "use strict";
+
+  /* ---------- theme (same key as the portfolio) ---------- */
+  var root = document.documentElement;
+  var KEY = "portfolio-theme";
+  var themeBtn = document.getElementById("theme-btn");
+  var themeIcon = document.getElementById("theme-icon");
+  var dropdown = document.getElementById("theme-dropdown");
+  var media = window.matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme(choice) {
+    var effective = choice === "system" ? (media.matches ? "dark" : "light") : choice;
+    root.setAttribute("data-theme", effective);
+    themeIcon.innerHTML = effective === "dark" ? "&#9789;" : "&#9788;";
+    try { localStorage.setItem(KEY, choice); } catch (e) {}
+  }
+  var saved = "system";
+  try { saved = localStorage.getItem(KEY) || "system"; } catch (e) {}
+  applyTheme(saved);
+  themeBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = dropdown.classList.toggle("open");
+    themeBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  dropdown.querySelectorAll("button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      applyTheme(btn.getAttribute("data-theme-choice"));
+      dropdown.classList.remove("open");
+      themeBtn.setAttribute("aria-expanded", "false");
+    });
+  });
+  document.addEventListener("click", function () {
+    dropdown.classList.remove("open");
+    themeBtn.setAttribute("aria-expanded", "false");
+  });
+  media.addEventListener("change", function () {
+    var current = "system";
+    try { current = localStorage.getItem(KEY) || "system"; } catch (e) {}
+    if (current === "system") applyTheme("system");
+  });
+  var navToggle = document.getElementById("nav-toggle");
+  var nav = document.getElementById("site-nav");
+  navToggle.addEventListener("click", function () {
+    var open = nav.classList.toggle("open");
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.getElementById("year").textContent = new Date().getFullYear();
+
+  /* ---------- seed data: sql/seed_data.sql (due dates relative to today) ---------- */
+  function daysFromToday(n) {
+    var d = new Date();
+    d.setDate(d.getDate() + n);
+    return d;
+  }
+  var USERS = ["Ananya Sharma", "Rahul Verma", "Priya Nair", "Arjun Mehta"];
+  var tasks = [
+    { id: 1,  project: "Website Redesign",  title: "Design homepage wireframes",      desc: "Wireframes for the new homepage",        assignee: "Priya Nair",  status: "In Progress", priority: "High",   dueOffset: -2 },
+    { id: 2,  project: "Website Redesign",  title: "Write homepage copy",             desc: "Final copy for homepage sections",       assignee: "Rahul Verma", status: "To Do",       priority: "Medium", dueOffset: 1 },
+    { id: 3,  project: "Website Redesign",  title: "Set up staging environment",      desc: "Staging server for the redesign",        assignee: "Arjun Mehta", status: "Done",        priority: "Medium", dueOffset: -5 },
+    { id: 4,  project: "Website Redesign",  title: "Review accessibility checklist",  desc: "WCAG checklist for new pages",           assignee: "Priya Nair",  status: "In Review",   priority: "Low",    dueOffset: 3 },
+    { id: 5,  project: "Website Redesign",  title: "Fix broken links on blog",        desc: "Audit and fix blog links",              assignee: "Rahul Verma", status: "To Do",       priority: "High",   dueOffset: -1 },
+    { id: 6,  project: "Website Redesign",  title: "Update sitemap",                  desc: "Regenerate sitemap after restructure",   assignee: "Arjun Mehta", status: "Done",        priority: "Low",    dueOffset: -3 },
+    { id: 7,  project: "Mobile App Launch", title: "Create app store screenshots",    desc: "Screenshots for Play Store listing",      assignee: "Priya Nair",  status: "In Progress", priority: "High",   dueOffset: 2 },
+    { id: 8,  project: "Mobile App Launch", title: "Test login flow on Android",      desc: "End-to-end login test on Android",       assignee: "Arjun Mehta", status: "In Progress", priority: "Medium", dueOffset: -4 },
+    { id: 9,  project: "Mobile App Launch", title: "Write release notes",             desc: "Release notes for v1.0",                 assignee: "Rahul Verma", status: "To Do",       priority: "Low",    dueOffset: 6 },
+    { id: 10, project: "Mobile App Launch", title: "Set up crash reporting",          desc: "Crash reporting for the app",            assignee: "Arjun Mehta", status: "Done",        priority: "High",   dueOffset: -7 },
+    { id: 11, project: "Mobile App Launch", title: "Review push notification copy",   desc: "Review copy for launch notifications",   assignee: "Priya Nair",  status: "To Do",       priority: "Medium", dueOffset: 0 },
+    { id: 12, project: "Mobile App Launch", title: "Final QA pass",                   desc: "Full QA pass before launch",             assignee: "Rahul Verma", status: "In Review",   priority: "High",   dueOffset: 4 }
+  ];
+  tasks.forEach(function (t) {
+    t.due = daysFromToday(t.dueOffset);
+    t.aiPriority = null; t.aiReason = null;
+  });
+  var nextId = 13;
+
+  /* ---------- rule-based scorer: exact port of ai/prioritize.py rule_priority ---------- */
+  function openCountFor(name) {
+    return tasks.filter(function (t) { return t.assignee === name && t.status !== "Done"; }).length;
+  }
+  function rulePriority(task) {
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    var due = new Date(task.due); due.setHours(0, 0, 0, 0);
+    var diffDays = Math.round((due - today) / 86400000);
+    var priority, why;
+    if (due < today) { priority = "High"; why = "Overdue"; }
+    else if (diffDays <= 2) { priority = "High"; why = "Due within 2 days"; }
+    else if (diffDays <= 7) { priority = "Medium"; why = "Due within 7 days"; }
+    else { priority = "Low"; why = "No urgent deadline"; }
+    var open = openCountFor(task.assignee);
+    if (open >= 4) why += "; assignee has " + open + " open tasks";
+    return { priority: priority, reason: why };
+  }
+
+  /* ---------- rendering ---------- */
+  var statsEl = document.getElementById("stats");
+  var listEl = document.getElementById("task-list");
+  var workloadEl = document.getElementById("workload");
+  var filterProject = document.getElementById("filter-project");
+  var filterStatus = document.getElementById("filter-status");
+  var filterOverdue = document.getElementById("filter-overdue");
+
+  function fmtDate(d) {
+    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  }
+  function isOverdue(t) {
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    var due = new Date(t.due); due.setHours(0, 0, 0, 0);
+    return t.status !== "Done" && due < today;
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function badge(text, cls) {
+    return "<span class=\"badge " + cls + "\">" + esc(text) + "</span>";
+  }
+
+  function renderStats() {
+    var total = tasks.length;
+    var done = tasks.filter(function (t) { return t.status === "Done"; }).length;
+    var overdue = tasks.filter(isOverdue).length;
+    var dueToday = tasks.filter(function (t) {
+      var today = new Date(); today.setHours(0, 0, 0, 0);
+      var due = new Date(t.due); due.setHours(0, 0, 0, 0);
+      return t.status !== "Done" && due.getTime() === today.getTime();
+    }).length;
+    var pct = total ? Math.round((done / total) * 100) : 0;
+    statsEl.innerHTML =
+      statCard(total, "Total tasks") +
+      statCard(done + " · " + pct + "%", "Completed") +
+      statCard(overdue, "Overdue") +
+      statCard(dueToday, "Due today");
+    function statCard(num, label) {
+      return "<div class=\"card demo-stat\"><span class=\"demo-stat-num\">" + num + "</span><span class=\"demo-stat-label\">" + label + "</span></div>";
+    }
+    workloadEl.innerHTML = USERS.map(function (name) {
+      var open = openCountFor(name);
+      var doneN = tasks.filter(function (t) { return t.assignee === name && t.status === "Done"; }).length;
+      var totalN = tasks.filter(function (t) { return t.assignee === name; }).length;
+      var bar = totalN ? Math.round((open / Math.max(totalN, 1)) * 100) : 0;
+      return "<div class=\"workload-row\"><div class=\"workload-head\"><span>" + esc(name) + "</span><span>" + open + " open · " + doneN + " done</span></div>" +
+        "<div class=\"workload-bar\"><span style=\"width:" + bar + "%\"></span></div></div>";
+    }).join("");
+  }
+
+  function renderTasks() {
+    var proj = filterProject.value, status = filterStatus.value, overdueOnly = filterOverdue.checked;
+    var visible = tasks.filter(function (t) {
+      if (proj && t.project !== proj) return false;
+      if (status && t.status !== status) return false;
+      if (overdueOnly && !isOverdue(t)) return false;
+      return true;
+    });
+    if (!visible.length) {
+      listEl.innerHTML = "<p class=\"demo-note\">No tasks match these filters.</p>";
+      return;
+    }
+    listEl.innerHTML = visible.map(function (t) {
+      var overdue = isOverdue(t);
+      var ai = t.aiPriority
+        ? "<p class=\"task-ai\">AI suggestion: " + badge(t.aiPriority, "badge-ai-" + t.aiPriority.toLowerCase()) + " <span>" + esc(t.aiReason) + "</span></p>"
+        : "";
+      var doneBtn = t.status !== "Done"
+        ? "<button class=\"btn btn-outline btn-small\" type=\"button\" data-done=\"" + t.id + "\">Mark done</button>"
+        : "";
+      return "<article class=\"task-card" + (overdue ? " task-overdue" : "") + "\">" +
+        "<div class=\"task-main\"><h3>" + esc(t.title) + "</h3><p>" + esc(t.desc) + "</p>" +
+        "<p class=\"task-meta\">" + esc(t.project) + " · " + esc(t.assignee) + " · due " + fmtDate(t.due) + (overdue ? " · <strong>overdue</strong>" : "") + "</p>" + ai + "</div>" +
+        "<div class=\"task-side\">" + badge(t.status, "badge-status") + badge(t.priority, "badge-pri-" + t.priority.toLowerCase()) + doneBtn + "</div>" +
+        "</article>";
+    }).join("");
+  }
+
+  function render() { renderStats(); renderTasks(); }
+  render();
+
+  document.getElementById("suggest-btn").addEventListener("click", function () {
+    tasks.forEach(function (t) {
+      if (t.status === "Done") { t.aiPriority = null; t.aiReason = null; return; }
+      var r = rulePriority(t);
+      t.aiPriority = r.priority; t.aiReason = r.reason;
+    });
+    document.getElementById("suggest-note").textContent =
+      "Suggestions filled for the open tasks using the rule-based scorer (same rules as ai/prioritize.py). With a Gemini API key, prioritize.py asks the model instead.";
+    renderTasks();
+  });
+
+  [filterProject, filterStatus, filterOverdue].forEach(function (el) {
+    el.addEventListener("change", renderTasks);
+  });
+  listEl.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-done]");
+    if (!btn) return;
+    var id = Number(btn.getAttribute("data-done"));
+    var t = tasks.find(function (x) { return x.id === id; });
+    if (t) { t.status = "Done"; t.aiPriority = null; t.aiReason = null; }
+    render();
+  });
+
+  var addForm = document.getElementById("add-form");
+  var dueInput = document.getElementById("new-due");
+  dueInput.value = new Date().toISOString().slice(0, 10);
+  addForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var title = document.getElementById("new-title").value.trim();
+    if (!title) return;
+    var dueVal = dueInput.value ? new Date(dueInput.value + "T00:00:00") : new Date();
+    tasks.unshift({
+      id: nextId++, project: document.getElementById("new-project").value,
+      title: title, desc: "Added from the demo",
+      assignee: document.getElementById("new-assignee").value,
+      status: "To Do", priority: document.getElementById("new-priority").value,
+      due: dueVal, aiPriority: null, aiReason: null
+    });
+    document.getElementById("new-title").value = "";
+    render();
+  });
+
+  /* Test handle: lets the demo's scorer be verified outside the browser. */
+  window.__multitaskDemo = { rulePriority: rulePriority, tasks: tasks, openCountFor: openCountFor };
+})();
+</script>
+</body>
+</html>
